@@ -230,7 +230,7 @@ class SegmentationProcessor:
         """Create example segmentation images for testing."""
         os.makedirs(self.images_path, exist_ok=True)
         
-        # Create simple example segmentation images
+        # Create more realistic example segmentation images with overlapping features
         width, height = 640, 480
         
         # Define some class colors
@@ -240,31 +240,79 @@ class SegmentationProcessor:
             (0, 255, 0),    # Class 2 (green)
             (0, 0, 255),    # Class 3 (blue)
             (255, 255, 0),  # Class 4 (yellow)
+            (255, 0, 255),  # Class 5 (magenta)
+            (0, 255, 255),  # Class 6 (cyan)
         ]
+        
+        # Create a shared 3D scene that all cameras can see
+        # This simulates a real scenario with consistent objects visible from multiple angles
         
         for i in range(8):  # Create 8 example images
             camera_id = f"camera_{i:02d}"
             filename = f"{camera_id}_segmentation.png"
             filepath = os.path.join(self.images_path, filename)
             
-            # Create random segmentation pattern
+            # Create segmentation pattern
             image = np.zeros((height, width, 3), dtype=np.uint8)
             
-            # Add some geometric shapes with different classes
+            # Camera angle simulation
+            angle = i * (2 * np.pi / 8)  # 8 cameras around a circle
+            
+            # Create consistent objects that appear in multiple views with perspective changes
             center_x, center_y = width // 2, height // 2
             
-            # Circle for class 1
-            cv2.circle(image, (center_x + i * 20, center_y), 50, colors[1], -1)
+            # Central object (always visible)
+            central_radius = max(30, 60 - i * 3)  # Varies with viewing angle
+            cv2.circle(image, (center_x, center_y), central_radius, colors[1], -1)
             
-            # Rectangle for class 2
-            cv2.rectangle(image, (center_x - 100, center_y - 50), 
-                         (center_x - 20, center_y + 50), colors[2], -1)
+            # Add texture/features within the central object
+            for k in range(5):
+                inner_x = center_x + int(15 * np.cos(k * np.pi / 3 + angle))
+                inner_y = center_y + int(15 * np.sin(k * np.pi / 3 + angle))
+                cv2.circle(image, (inner_x, inner_y), 5, colors[2], -1)
             
-            # Triangle for class 3
-            pts = np.array([[center_x + 50, center_y - 50],
-                           [center_x + 150, center_y - 50],
-                           [center_x + 100, center_y + 50]], np.int32)
-            cv2.fillPoly(image, [pts], colors[3])
+            # Side objects that appear in adjacent views
+            if i < 7:  # Object visible from cameras 0-6
+                side_x = center_x + int(120 * np.cos(angle))
+                side_y = center_y + int(80 * np.sin(angle))
+                if 0 <= side_x < width and 0 <= side_y < height:
+                    cv2.rectangle(image, 
+                                (max(0, side_x - 40), max(0, side_y - 30)), 
+                                (min(width, side_x + 40), min(height, side_y + 30)), 
+                                colors[3], -1)
+            
+            if i > 0:  # Object visible from cameras 1-7
+                side_x = center_x - int(120 * np.cos(angle))
+                side_y = center_y - int(80 * np.sin(angle))
+                if 0 <= side_x < width and 0 <= side_y < height:
+                    cv2.rectangle(image, 
+                                (max(0, side_x - 30), max(0, side_y - 40)), 
+                                (min(width, side_x + 30), min(height, side_y + 40)), 
+                                colors[4], -1)
+            
+            # Add some random features that help with matching
+            np.random.seed(42 + i)  # Consistent but varied patterns
+            for _ in range(10):
+                rand_x = np.random.randint(50, width - 50)
+                rand_y = np.random.randint(50, height - 50)
+                rand_size = np.random.randint(5, 15)
+                color_idx = np.random.randint(1, len(colors))
+                cv2.circle(image, (rand_x, rand_y), rand_size, colors[color_idx], -1)
+            
+            # Add some line features
+            for j in range(3):
+                pt1_x = center_x + int(100 * np.cos(angle + j * np.pi / 4))
+                pt1_y = center_y + int(100 * np.sin(angle + j * np.pi / 4))
+                pt2_x = center_x + int(150 * np.cos(angle + j * np.pi / 4))
+                pt2_y = center_y + int(150 * np.sin(angle + j * np.pi / 4))
+                
+                # Ensure points are within bounds
+                pt1_x = max(0, min(width - 1, pt1_x))
+                pt1_y = max(0, min(height - 1, pt1_y))
+                pt2_x = max(0, min(width - 1, pt2_x))
+                pt2_y = max(0, min(height - 1, pt2_y))
+                
+                cv2.line(image, (pt1_x, pt1_y), (pt2_x, pt2_y), colors[5], 3)
             
             # Save image
             cv2.imwrite(filepath, image)
