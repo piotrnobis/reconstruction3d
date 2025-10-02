@@ -1,0 +1,41 @@
+# Configuration for 3D Reconstruction Pipeline
+
+# Input paths
+input:
+  images_path: "data/images"
+  camera_params_path: "data/camera_params"
+  
+# Output settings
+output:
+  path: "output"
+  point_cloud_format: "ply"  # ply, pcd, xyz
+  mesh_format: "obj"         # obj, ply
+  
+# Reconstruction parameters
+reconstruction:
+  # Feature detection
+  feature_detector: "ORB"    # ORB, SIFT, SURF
+  max_features: 5000
+  
+  # Matching
+  matcher_type: "BF"         # BF (BruteForce), FLANN
+  match_ratio_threshold: 0.7
+  
+  # Bundle adjustment
+  use_bundle_adjustment: true
+  max_iterations: 100
+  
+  # Point cloud filtering
+  statistical_outlier_removal: true
+  voxel_downsampling: true
+  voxel_size: 0.01
+  
+  # Mesh generation
+  generate_mesh: true
+  poisson_depth: 9
+  
+# Visualization
+visualization:
+  show_point_cloud: true
+  show_mesh: true
+  save_intermediate_results: true
