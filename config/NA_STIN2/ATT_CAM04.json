@@ -1,0 +1,80 @@
+{
+  "Station": "STAIN-2",
+  "LoggerParams": {
+    "EnableElasticLogging": true,
+    "LogCollectorEndpoint": "log-collector.16.adva.center:9880/inbound"
+  },
+  "BarcodeCamera": {
+    "DeviceUserID": "STIN2-ATT-CAM04",
+    "DeviceName": "Camera_04",
+    "DeviceNameIp": "device_ip:192.168.4.4",
+    "MacAddress": "",
+    "GevSCPD": 7500,
+    "TriggerDelayTicks": 1500,
+    "ExposureTime": 45000,
+    "BalanceRatioRed": 1.7,
+    "BalanceRatioBlue": 2.2
+  },
+  "CameraParameters": {
+    "CameraType": "area_scan_division",
+    "Focus": 0.00812957,
+    "Kappa": -734.211,
+    "Sx": 2.39015e-6,
+    "Sy": 2.4e-6,
+    "Cx": 2738.16,
+    "Cy": 1806.85,
+    "ImageWidth": 5496,
+    "ImageHeight": 3672
+  },
+  "CameraPose": {
+    "TransX": 0.399428,
+    "TransY": 0.657575,
+    "TransZ": 0.681251,
+    "RotX": 78.9335,
+    "RotY": 333.558,
+    "RotZ": 43.7408
+  },
+  "PlanePose": {
+    "TransX": -0.0429655,
+    "TransY": -0.157454,
+    "TransZ": 1.05889,
+    "RotX": 2.05455,
+    "RotY": 310.759,
+    "RotZ": 78.076
+  },
+  "ROICalculation": {
+    "enable": true,
+    "margin": 0.2,
+    "min_margin": 150
+  },
+  "FindBarcode": {
+    "scale_factors": []
+  },
+  "ImageFormat": {
+    "extension": "jpeg",
+    "format": "jpeg 85",
+    "ResizeImages": true
+  },
+  "MqttClient": {
+    "ServerAddress": "tcp://mosquitto.16.adva.center:1883",
+    "ReceiveClientId": "barcode_receive_Camera_04_4D827B1F-9914-40F1-99B0-CD3F69C66599",
+    "ReceiveResetClientId": "barcode_receive_reset_Camera_04_ae745a95-a797-4653-a538-ffd43382239e",
+    "SendClientId": "barcode_send_Camera_04_2E5416B6-24FD-4242-96C3-5FCF9620CB33",
+    "ReceiveTopic": "adva/station/inbound/STAIN-2/sensor/Camera_04/announce",
+    "ReceiveAckTopic": "adva/station/inbound/STAIN-2/sensor/Camera_04/announce/ack",
+    "SendImageCaptureTopic": "adva/station/inbound/STAIN-2/sensor/Camera_04/image_captured",
+    "SendTopic": "adva/station/inbound/STAIN-2/sensor/Camera_04/barcodes",
+    "StateTopic": "adva/station/inbound/STAIN-2/sensor/Camera_04/state",
+    "ReceiveQos": 2,
+    "SendQos": 2
+  },
+  "MinioClient": {
+    "ServerAddress": "https://minio.16.adva.center:9000",
+    "BucketName": "/document-tracking",
+    "RegionCode": "us-east-1"
+  },
+  "ElasticClient": {
+    "ServerAddress": "https://elastic-001.es.westeurope.azure.elastic-cloud.com",
+    "IndexName": "/document-tracking"
+  }
+}
