@@ -19,7 +19,11 @@ from typing import Dict, List, Tuple, Optional
 import numpy as np
 import plotly.graph_objects as go
 import cv2
-from colmap_pipeline import run_colmap_reconstruction  # COLMAP reconstruction pipeline
+from inference_segmentation import run_production_inference
+import cv2
+import numpy as np
+from pathlib import Path
+
 
 class CameraParameters:
     """HALCON camera intrinsic parameters."""
@@ -527,81 +531,68 @@ def create_visualization(cameras: Dict[int, Camera],
 
         # Per-class oriented bounding boxes (aligned with plane normal, rotated within plane)
         if show_class_bboxes and class_labels is not None and class_labels.shape[0] == points.shape[0]:
-            try:
-                import cv2
-                # Plane transform already computed earlier (plane_T_world)
-                # Invert to map world -> plane local frame
-                T_world_plane = np.linalg.inv(plane_T_world)
-                # Helper color mapping for classes
-                class_color_map = {
-                    0: '#000000',   # black
-                    1: '#555555',   # gray85 approx
-                    2: '#aaaaaa',   # gray170 approx
-                    -1: '#ff9900'   # unknown / orange
-                }
-                unique_classes = [c for c in np.unique(class_labels) if c != 0 and np.sum(class_labels == c) > 0]
-                for cls in unique_classes:
-                    mask = (class_labels == cls)
-                    pts_cls_world = points[mask]
-                    if pts_cls_world.shape[0] < 2:
-                        continue  # need at least 2 points for a bbox
-                    # Transform to plane local coordinates
-                    pts_h = np.hstack([pts_cls_world, np.ones((pts_cls_world.shape[0],1))])
-                    pts_local = (T_world_plane @ pts_h.T).T[:, :3]
-                    xy = pts_local[:, :2].astype(np.float32)
-                    # Fallback to axis-aligned if too few points for robust OBB
-                    if xy.shape[0] >= 3:
-                        # OpenCV minAreaRect expects shape (N,1,2)
-                        rect = cv2.minAreaRect(xy.reshape(-1,1,2))
-                        box2d = cv2.boxPoints(rect)  # 4x2
-                    else:
-                        xmin, ymin = xy.min(axis=0)
-                        xmax, ymax = xy.max(axis=0)
-                        box2d = np.array([[xmin,ymin],[xmax,ymin],[xmax,ymax],[xmin,ymax]], dtype=np.float32)
-                    z_min = float(pts_local[:,2].min())
-                    z_max = float(pts_local[:,2].max())
-                    # Build 8 corners in plane local frame: bottom (z_min) then top (z_max)
-                    bottom = np.hstack([box2d, np.full((4,1), z_min)])
-                    top    = np.hstack([box2d, np.full((4,1), z_max)])
-                    box8_local = np.vstack([bottom, top])  # indices: 0-3 bottom, 4-7 top
-                    # Transform back to world
-                    box8_local_h = np.hstack([box8_local, np.ones((8,1))])
-                    box8_world = (plane_T_world @ box8_local_h.T).T[:, :3]
-                    # Create mesh indices (12 triangles)
-                    tris = dict(
-                        i=[0,0,4,4,5,1,2,2,3,3,0,0],
-                        j=[1,2,5,6,6,2,3,7,0,4,4,7],
-                        k=[2,3,6,7,1,6,7,3,4,7,7,4]
-                    )
-                    box_color = class_color_map.get(int(cls), '#00ff00')
-                    fig.add_trace(go.Mesh3d(
-                        x=box8_world[:,0],
-                        y=box8_world[:,1],
-                        z=box8_world[:,2],
-                        opacity=0.15,
-                        color=box_color,
-                        name=f'Class {cls} bbox',
-                        showlegend=True,
-                        **tris
+            import cv2
+            T_world_plane = np.linalg.inv(plane_T_world)
+            class_color_map = {
+                0: '#000000',
+                1: '#555555',
+                2: '#aaaaaa',
+                -1: '#ff9900'
+            }
+            unique_classes = [c for c in np.unique(class_labels) if c != 0 and np.sum(class_labels == c) > 0]
+            for cls in unique_classes:
+                mask = (class_labels == cls)
+                pts_cls_world = points[mask]
+                if pts_cls_world.shape[0] < 2:
+                    continue
+                pts_h = np.hstack([pts_cls_world, np.ones((pts_cls_world.shape[0],1))])
+                pts_local = (T_world_plane @ pts_h.T).T[:, :3]
+                xy = pts_local[:, :2].astype(np.float32)
+                if xy.shape[0] >= 3:
+                    rect = cv2.minAreaRect(xy.reshape(-1,1,2))
+                    box2d = cv2.boxPoints(rect)
+                else:
+                    xmin, ymin = xy.min(axis=0)
+                    xmax, ymax = xy.max(axis=0)
+                    box2d = np.array([[xmin,ymin],[xmax,ymin],[xmax,ymax],[xmin,ymax]], dtype=np.float32)
+                z_min = float(pts_local[:,2].min())
+                z_max = float(pts_local[:,2].max())
+                bottom = np.hstack([box2d, np.full((4,1), z_min)])
+                top    = np.hstack([box2d, np.full((4,1), z_max)])
+                box8_local = np.vstack([bottom, top])
+                box8_local_h = np.hstack([box8_local, np.ones((8,1))])
+                box8_world = (plane_T_world @ box8_local_h.T).T[:, :3]
+                tris = dict(
+                    i=[0,0,4,4,5,1,2,2,3,3,0,0],
+                    j=[1,2,5,6,6,2,3,7,0,4,4,7],
+                    k=[2,3,6,7,1,6,7,3,4,7,7,4]
+                )
+                box_color = class_color_map.get(int(cls), '#00ff00')
+                fig.add_trace(go.Mesh3d(
+                    x=box8_world[:,0],
+                    y=box8_world[:,1],
+                    z=box8_world[:,2],
+                    opacity=0.15,
+                    color=box_color,
+                    name=f'Class {cls} bbox',
+                    showlegend=True,
+                    **tris
+                ))
+                edges = [
+                    (0,1),(1,2),(2,3),(3,0),
+                    (4,5),(5,6),(6,7),(7,4),
+                    (0,4),(1,5),(2,6),(3,7)
+                ]
+                for e in edges:
+                    fig.add_trace(go.Scatter3d(
+                        x=[box8_world[e[0],0], box8_world[e[1],0]],
+                        y=[box8_world[e[0],1], box8_world[e[1],1]],
+                        z=[box8_world[e[0],2], box8_world[e[1],2]],
+                        mode='lines',
+                        line=dict(color=box_color, width=3),
+                        showlegend=False,
+                        hoverinfo='skip'
                     ))
-                    # Wireframe edges
-                    edges = [
-                        (0,1),(1,2),(2,3),(3,0),  # bottom
-                        (4,5),(5,6),(6,7),(7,4),  # top
-                        (0,4),(1,5),(2,6),(3,7)   # verticals
-                    ]
-                    for e in edges:
-                        fig.add_trace(go.Scatter3d(
-                            x=[box8_world[e[0],0], box8_world[e[1],0]],
-                            y=[box8_world[e[0],1], box8_world[e[1],1]],
-                            z=[box8_world[e[0],2], box8_world[e[1],2]],
-                            mode='lines',
-                            line=dict(color=box_color, width=3),
-                            showlegend=False,
-                            hoverinfo='skip'
-                        ))
-            except Exception as e:
-                print(f"[BBOX] Failed to generate class bounding boxes: {e}")
     return fig
 
 
@@ -827,12 +818,6 @@ Examples:
         help='Workspace directory for COLMAP (default: colmap_workspace)'
     )
     parser.add_argument(
-        '--colmap-images-dir',
-        type=str,
-        default='project/images',
-        help='Directory containing input images for COLMAP (default: project/images)'
-    )
-    parser.add_argument(
         '--colmap-use-known-extrinsics',
         action='store_true',
         help='Seed COLMAP with HALCON-derived extrinsic priors.'
@@ -873,12 +858,10 @@ Examples:
     parser.add_argument('--show-class-bboxes', action='store_true',
                         help='Show oriented bounding boxes for each semantic class (aligned with plane normal)')
     
-    parser.add_argument('--image-id', type=str, default='',
+    parser.add_argument('--image-id', type=str, default='', required=True,
                         help='Optional run/image identifier. When provided, the pipeline uses per-id folders under project/runs/<image-id>/ for inputs (images_cropped, segs_cropped, roi_all.json) and outputs (images, segs, sift_features, triangulated_points, visualizations).')
-    parser.add_argument('--generate-segs', action='store_true',
-                        help='Run segmentation inference to produce cropped segmentation masks for images_cropped.')
     parser.add_argument('--seg-checkpoint', type=str, default='models/segmentation_deeplabv3_resnet50_v2_best.pth',
-                        help='Segmentation model checkpoint to use when --generate-segs is set.')
+                        help='Segmentation model checkpoint to use.')
     parser.add_argument('--seg-image-size', type=int, nargs=2, default=[512,512],
                         help='Input size (H W) for segmentation inference (default: 512 512).')
     
@@ -904,86 +887,52 @@ Examples:
     
     print(f"Loaded {len(cameras)} camera(s)")
 
-    # --- Directory layout (flat OR per image-id) ---
+    # Directory layout
     from pathlib import Path as _Path
-    if args.image_id:
-        run_root = _Path(f'project/runs/{args.image_id}')
-        images_cropped_dir = run_root / 'images_cropped'
-        segs_cropped_dir = run_root / 'segs_cropped'
-        segs_cropped_inferred_dir = run_root / 'segs_cropped'
-        images_full_dir = run_root / 'images'
-        segs_full_dir = run_root / 'segs'
-        roi_json_path = run_root / 'roi_all.json'  # per-id ROI file placed alongside cropped images
-        sift_root = run_root / 'sift_features'
-        matches_root = sift_root / 'matches'
-        overlays_root = sift_root / 'overlays'
-        overlay_matches_root = sift_root / 'overlay_matches'
-        triangulated_root = run_root / 'triangulated_points'
-        visualization_root = run_root / 'visualizations'
-    else:
-        images_cropped_dir = _Path('project/images_cropped')
-        segs_cropped_dir = _Path('project/segs_cropped')
-        segs_cropped_inferred_dir = _Path('project/segs_cropped_x')
-        images_full_dir = _Path('project/images')
-        segs_full_dir = _Path('project/segs')
-        roi_json_path = _Path('input_roi/roi_all.json')  # legacy flat location
-        sift_root = _Path('project/sift_features')
-        matches_root = sift_root / 'matches'
-        overlays_root = sift_root / 'overlays'
-        overlay_matches_root = sift_root / 'overlay_matches'
-        triangulated_root = _Path('project/triangulated_points')
-        visualization_root = _Path('project/visualizations')
+    run_root = _Path(f'project/runs/{args.image_id}')
+    images_cropped_dir = run_root / 'images_cropped'
+    images_full_dir = run_root / 'images'
+    segs_cropped_dir = run_root / 'segs_cropped'
+    segs_cropped_reshaped_dir = run_root / 'segs_cropped_reshaped'
+    segs_full_dir = run_root / 'segs'
+    roi_json_path = run_root / 'roi_all.json'
+    sift_root = run_root / 'sift_features'
+    matches_root = sift_root / 'matches'
+    overlays_root = sift_root / 'overlays'
+    overlay_matches_root = sift_root / 'overlay_matches'
+    triangulated_root = run_root / 'triangulated_points'
+    visualization_root = run_root / 'visualizations'
+
     # Ensure directories exist
-    for d in [images_cropped_dir, segs_cropped_dir, segs_cropped_inferred_dir, images_full_dir, segs_full_dir, sift_root, matches_root, overlays_root, overlay_matches_root, triangulated_root, visualization_root]:
+    for d in [images_cropped_dir, segs_cropped_dir, segs_cropped_reshaped_dir, images_full_dir, segs_full_dir, sift_root, matches_root, overlays_root, overlay_matches_root, triangulated_root, visualization_root]:
         d.mkdir(parents=True, exist_ok=True)
     # ROI presence check with fallback if per-id missing
     if not roi_json_path.exists():
-        if args.image_id:
-            fallback_roi = _Path('input_roi/roi_all.json')
-            if fallback_roi.exists():
-                print(f"[SETUP] Per-id ROI missing ({roi_json_path}); falling back to flat ROI {fallback_roi}")
-                roi_json_path = fallback_roi
-            else:
-                print(f"[SETUP] ROI file not found: {roi_json_path} (create this for ROI reconstruction)")
+        fallback_roi = _Path('input_roi/roi_all.json')
+        if fallback_roi.exists():
+            print(f"[SETUP] Per-id ROI missing ({roi_json_path}); falling back to flat ROI {fallback_roi}")
+            roi_json_path = fallback_roi
         else:
             print(f"[SETUP] ROI file not found: {roi_json_path} (create this for ROI reconstruction)")
 
-    # Redirect COLMAP images dir to per-id reconstructed images if default flat path specified and image-id active
-    if args.image_id and args.colmap_images_dir == 'project/images':
-        args.colmap_images_dir = str(images_full_dir)
-
-    # Optional segmentation inference to populate segs_cropped_inferred_dir
-    if args.generate_segs:
-        try:
-            from inference_segmentation import run_production_inference
-            print(f"[SEG-INFER] Running segmentation inference on {images_cropped_dir} -> {segs_cropped_inferred_dir}")
-            run_production_inference(
-                input_dir=str(images_cropped_dir),
-                output_dir=str(segs_cropped_inferred_dir),
-                checkpoint=args.seg_checkpoint,
-                image_size=tuple(args.seg_image_size),
-                num_classes=3
-            )
-            # Rename *_prediction.png to camera_{id}_seg.png for downstream compatibility
-            for pred_path in segs_cropped_inferred_dir.glob("*_prediction.png"):
-                stem = pred_path.stem.replace('_rgb_prediction','').replace('_prediction','')
-                # Extract camera id if present
-                parts = stem.split('_')
-                cam_id = None
-                for p in parts:
-                    if p.isdigit():
-                        cam_id = p
-                        break
-                if cam_id is None:
-                    continue
-                new_name = f"camera_{int(cam_id)}_seg.png"
-                new_path = pred_path.parent / new_name
-                pred_path.rename(new_path)
-                print(f"[SEG-INFER] Renamed {pred_path.name} -> {new_name}")
-            # Use inferred segs as source for reconstruction
-            segs_cropped_dir = segs_cropped_inferred_dir
-        except Exception as e:
-            print(f"[SEG-INFER] Segmentation inference failed: {e}")
+    # Segmentation inference
+    print(f"[SEG-INFER] Running segmentation inference on {images_cropped_dir} -> {segs_cropped_dir}")
+    run_production_inference(
+        input_dir=str(images_cropped_dir),
+        output_dir=str(segs_cropped_dir),
+        checkpoint=args.seg_checkpoint,
+        image_size=tuple(args.seg_image_size),
+        num_classes=3
+    )
+    for pred_path in segs_cropped_dir.glob("*_prediction.png"):
+        stem = pred_path.stem.replace('_rgb_prediction','').replace('_prediction','')
+        parts = stem.split('_')
+        cam_id = next((p for p in parts if p.isdigit()), None)
+        if cam_id is None:
+            continue
+        new_name = f"camera_{int(cam_id)}_seg.png"
+        pred_path.rename(pred_path.parent / new_name)
+        print(f"[SEG-INFER] Renamed {pred_path.name} -> {new_name}")
 
     # Reconstruct cropped RGB images
     reconstructed_info = reconstruct_cropped_images(
@@ -993,47 +942,75 @@ Examples:
     )
     print(f"[RECONSTRUCT] Reconstructed {len(reconstructed_info)} {images_cropped_dir} -> {images_full_dir}/")
 
-    # Reconstruct cropped segmentation images
+    # Resize segmentation masks
+    print("[SEG-RESHAPE] Resizing segmentation masks to match cropped RGB image sizes...")
+    for seg_path in segs_cropped_dir.glob("camera_*_seg.png"):
+        parts = seg_path.stem.split('_')
+        if len(parts) < 3 or not parts[1].isdigit():
+            print(f"[SEG-RESHAPE] Skip {seg_path.name}: cannot parse camera id")
+            continue
+        cam_id = int(parts[1])
+        # Find corresponding cropped RGB image size
+        rgb_path = images_cropped_dir / f"camera_{cam_id}_rgb.jpeg"
+        if not rgb_path.exists():
+            print(f"[SEG-RESHAPE] Camera {cam_id}: missing camera_{cam_id}_rgb.png; skipping resize")
+            continue
+        rgb_img = cv2.imread(str(rgb_path), cv2.IMREAD_COLOR)
+        seg_img = cv2.imread(str(seg_path), cv2.IMREAD_COLOR)
+        if rgb_img is None or seg_img is None:
+            print(f"[SEG-RESHAPE] Camera {cam_id}: failed reading rgb ({rgb_path}) or seg ({seg_path})")
+            continue
+        h_rgb, w_rgb = rgb_img.shape[:2]
+        h_seg, w_seg = seg_img.shape[:2]
+        if (h_seg, w_seg) == (h_rgb, w_rgb):
+            # Already correct size, just copy
+            out_path = segs_cropped_reshaped_dir / seg_path.name
+            cv2.imwrite(str(out_path), seg_img)
+            print(f"[SEG-RESHAPE] Camera {cam_id}: segmentation already {w_seg}x{h_seg}; copied to {out_path.name}")
+            continue
+        resized = cv2.resize(seg_img, (w_rgb, h_rgb), interpolation=cv2.INTER_NEAREST)
+        out_path = segs_cropped_reshaped_dir / seg_path.name
+        cv2.imwrite(str(out_path), resized)
+        print(f"[SEG-RESHAPE] Camera {cam_id}: {w_seg}x{h_seg} -> {w_rgb}x{h_rgb} saved as {out_path.name}")
+
+    # Reconstruct cropped segmentation images using reshaped masks
     reconstructed_info_seg = reconstruct_cropped_images(
-        image_dir=str(segs_cropped_dir),
+        image_dir=str(segs_cropped_reshaped_dir),
         roi_json_path=str(roi_json_path),
         output_dir=str(segs_full_dir)
     )
-    print(f"[RECONSTRUCT] Reconstructed {len(reconstructed_info_seg)} {segs_cropped_dir} -> {segs_full_dir}/")
+    print(f"[RECONSTRUCT] Reconstructed {len(reconstructed_info_seg)} {segs_cropped_reshaped_dir} -> {segs_full_dir}/")
 
     # Camera distances to plane
     print("\nCamera distances to reference plane:")
     distances = calculate_camera_distances_to_plane(cameras)    
 
-
-    # --- SIFT feature extraction and visualization ---
-    import cv2
-    import numpy as np
-    from pathlib import Path
-    print(f"\n[SIFT] Extracting features for each image in {images_full_dir}/")
+    # SIFT feature extraction
     images_dir = images_full_dir
+    glob_pattern = 'camera_*_rgb.*'
+    print(f"\n[SIFT] Extracting features on RGB images in {images_full_dir}/")
+    contrast_threshold = args.sift_contrast
     output_dir = sift_root
     output_dir.mkdir(exist_ok=True)
     overlay_dir = overlays_root
     overlay_dir.mkdir(exist_ok=True)
     sift = cv2.SIFT_create(
-        contrastThreshold=args.sift_contrast,
+        contrastThreshold=contrast_threshold,
         edgeThreshold=args.sift_edge,
         nOctaveLayers=args.sift_octaves
     )
-    # Load PRODUCT-SPECIFIC ROI definitions once (per product id)
+    # Limit features to those within ROI
     roi_path = _Path(roi_json_path)
     roi_data = None
     if roi_path.exists():
         with open(roi_path, 'r') as f:
             roi_data = json.load(f)
-    margin = args.sift_roi_margin  # pixels shrink on each side (configurable)
-    for img_path in images_dir.glob('camera_*_rgb.jpeg'):
+    margin = args.sift_roi_margin  # pixels shrink on each side
+    for img_path in images_dir.glob(glob_pattern):
         img = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
         if img is None:
             print(f"[SIFT] Could not read {img_path}")
             continue
-        # Determine camera id from filename: camera_{id}_rgb.jpeg
         try:
             cam_id = int(img_path.stem.split('_')[1])
         except Exception:
@@ -1042,20 +1019,15 @@ Examples:
         roi_rect = None
         if roi_data and cam_id is not None and str(cam_id) in roi_data:
             entry = roi_data[str(cam_id)]
-            # Expect roi_offset_x, roi_offset_y, and cropped image size; if size isn't stored, infer from reconstructed_info
             ox = int(entry.get('roi_offset_x', 0))
             oy = int(entry.get('roi_offset_y', 0))
-            # Need width/height of cropped region; infer from non-black bounding box if not provided
-            # Simpler: compute mask of non-black pixels to get bounding box once.
-            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            nz = cv2.findNonZero((gray > 0).astype(np.uint8))
-            if nz is not None:
-                x_min, y_min, w_box, h_box = cv2.boundingRect(nz)
-                x0 = x_min + margin
-                y0 = y_min + margin
-                x1 = x_min + w_box - margin
-                y1 = y_min + h_box - margin
-                roi_rect = (x0, y0, x1, y1)
+            w_box = int(entry.get('roi_width', img.shape[1]))
+            h_box = int(entry.get('roi_height', img.shape[0]))
+            x0 = ox + margin
+            y0 = oy + margin
+            x1 = ox + w_box - margin
+            y1 = oy + h_box - margin
+            roi_rect = (x0, y0, x1, y1)
         keypoints, descriptors = sift.detectAndCompute(img, None)
         if keypoints is None or len(keypoints) == 0:
             print(f"[SIFT] {img_path.name}: no keypoints")
@@ -1068,14 +1040,17 @@ Examples:
             if descriptors is not None:
                 descriptors = descriptors[mask]
             kp_array = kp_array[mask]
+
         # Save filtered keypoints/descriptors
         np.savez_compressed(output_dir / f"{img_path.stem}_sift.npz", keypoints=kp_array, descriptors=descriptors)
         print(f"[SIFT] {img_path.name}: {kp_array.shape[0]} keypoints after ROI filter, descriptors shape {descriptors.shape if descriptors is not None else None}")
-        # Draw keypoints as red dots (filtered only)
+        
+        # Draw keypoints as red dots
         img_overlay = img.copy()
         for x, y in kp_array:
             cv2.circle(img_overlay, (int(x), int(y)), 2, (0,0,255), -1)
-        # Optionally draw ROI rectangle
+
+        # Draw ROI rectangle
         if roi_rect is not None:
             x0, y0, x1, y1 = roi_rect
             cv2.rectangle(img_overlay, (int(x0), int(y0)), (int(x1), int(y1)), (0,255,0), 2)
@@ -1085,9 +1060,9 @@ Examples:
 
     print(f"[SIFT] All features and overlays saved in {output_dir}/ and {overlay_dir}/")
 
-    # --- FLANN-based matching between image pairs ---
+    # FLANN-based matching between image pairs
     print("\n[FLANN] Matching SIFT descriptors between image pairs...")
-    sift_files = sorted(output_dir.glob('camera_*_rgb_sift.npz'))
+    sift_files = sorted(output_dir.glob('camera_*_*_sift.npz'))
     matches_dir = matches_root
     matches_dir.mkdir(exist_ok=True)
     overlay_matches_dir = overlay_matches_root
@@ -1132,9 +1107,20 @@ Examples:
             np.savez_compressed(matches_dir / f"{name_i}_to_{name_j}_matched_pts.npz",
                                pts_i=pts_i, pts_j=pts_j)
             print(f"[FLANN] Matched pixel coordinates saved: {matches_dir / f'{name_i}_to_{name_j}_matched_pts.npz'}")
-            # Visualize matches (first 50)
-            img_i = cv2.imread(str(images_dir / f"{name_i}.jpeg"), cv2.IMREAD_COLOR)
-            img_j = cv2.imread(str(images_dir / f"{name_j}.jpeg"), cv2.IMREAD_COLOR)
+            # Visualize matches (partial)
+            def _find_image(stem):
+                for ext in ('.jpeg','.jpg','.png','.tif','.tiff'):
+                    p = images_dir / f"{stem}{ext}"
+                    if p.exists():
+                        return p
+                return None
+            img_i_path = _find_image(name_i)
+            img_j_path = _find_image(name_j)
+            img_i = cv2.imread(str(img_i_path), cv2.IMREAD_COLOR) if img_i_path else None
+            img_j = cv2.imread(str(img_j_path), cv2.IMREAD_COLOR) if img_j_path else None
+            if img_i is None or img_j is None:
+                print(f"[FLANN] Skip overlay {name_i} <-> {name_j}: missing source image(s)")
+                continue
             img_match = cv2.drawMatches(img_i, keypoints_i, img_j, keypoints_j, good_matches[:50], None,
                                        matchColor=(0,255,0), singlePointColor=(0,0,255), flags=2)
             overlay_match_path = overlay_matches_dir / f"{name_i}_to_{name_j}_matches.png"
@@ -1142,7 +1128,7 @@ Examples:
             print(f"[FLANN] Match overlay saved: {overlay_match_path}")
 
     print(f"[FLANN] All match indices and overlays saved in {matches_dir}/ and {overlay_matches_dir}/")
-    # --- Triangulate 3D points for each image pair ---
+    # FLANN-based matching between image pairs
     print("\n[TRIANGULATION] Triangulating 3D points for each image pair...")
     triangulated_dir = triangulated_root
     triangulated_dir.mkdir(exist_ok=True)
@@ -1151,12 +1137,10 @@ Examples:
     seg_images: Dict[int, np.ndarray] = {}
     if seg_dir.exists():
         for seg_path in seg_dir.glob('camera_*_seg.*'):
-            try:
-                parts = seg_path.stem.split('_')
-                # Expect pattern camera_{id}_seg
-                cam_id = int(parts[1])
-            except Exception:
+            parts = seg_path.stem.split('_')
+            if len(parts) < 3 or not parts[1].isdigit():
                 continue
+            cam_id = int(parts[1])
             seg_img = cv2.imread(str(seg_path), cv2.IMREAD_COLOR)
             if seg_img is not None:
                 seg_images[cam_id] = seg_img
@@ -1191,7 +1175,6 @@ Examples:
         remove_classes = {0}
     for i in range(len(image_names)):
         for j in range(i+1, len(image_names)):
-            # ...existing code...
             name_i, name_j = image_names[i], image_names[j]
             # Load matched pixel coordinates
             matched_pts_path = matches_dir / f"{name_i}_to_{name_j}_matched_pts.npz"
@@ -1287,7 +1270,7 @@ Examples:
                                classes=filtered_classes)
             print(f"[TRIANGULATION] {name_i} <-> {name_j}: {filtered_pts_3d.shape[0]} points (error < {threshold}) saved with colors to {triangulated_dir / f'{name_i}_to_{name_j}_triangulated.npz'}")
 
-    # Save all triangulated points as a single PLY file (COLMAP-like sparse reconstruction)
+    # Save all triangulated points as a single PLY file
     print("\n[PLY] Saving all triangulated points to sparse_points.ply ...")
     import open3d as o3d
     all_points = []
@@ -1366,54 +1349,44 @@ Examples:
         o3d.io.write_point_cloud(str(triangulated_dir / ply_name), pcd)
         print(f"[PLY] Saved {all_points.shape[0]} points to {triangulated_dir / ply_name}")
 
-        # --- Per-class max distance toward cameras (signed along plane normal oriented to cameras) ---
-        try:
-            first_cam = next(iter(cameras.values()))
-            plane_T_world = pose_to_transformation_matrix(first_cam.plane_pose)
-            plane_point = plane_T_world[:3, 3]
-            plane_normal = plane_T_world[:3, 2]  # unit length (rotation matrix column)
-            # Orient plane normal to point roughly toward the average camera position
-            cam_positions = []
-            for cam in cameras.values():
-                cam_T_world = pose_to_transformation_matrix(cam.pose)
-                cam_positions.append(cam_T_world[:3, 3])
-            cam_positions = np.array(cam_positions)
-            avg_dir = np.mean(cam_positions - plane_point, axis=0)
-            if np.dot(avg_dir, plane_normal) < 0:
-                plane_normal = -plane_normal  # flip so positive distances go toward cameras
-            if all_classes is not None:
-                class_max_distances = {}
-                for cls in np.unique(all_classes):
-                    cls_mask = (all_classes == cls)
-                    pts_cls = all_points[cls_mask]
-                    if pts_cls.shape[0] == 0:
-                        continue
-                    vecs = pts_cls - plane_point
-                    dists_signed = np.dot(vecs, plane_normal)  # signed; positive toward cameras
-                    max_dist = float(np.max(dists_signed))
-                    class_max_distances[int(cls)] = {
-                        'count': int(pts_cls.shape[0]),
-                        'max_distance_toward_cameras': max_dist
-                    }
-                print('[DISTANCE] Per-class max perpendicular distance toward cameras (meters):')
-                for cls, stats in sorted(class_max_distances.items()):
-                    print(f"  Class {cls}: count={stats['count']} max={stats['max_distance_toward_cameras']:.4f}")
-                if args.save_class_heights:  # reuse existing CLI arg for output path
-                    import json as _json
-                    save_path = _Path(args.save_class_heights)
-                    if not save_path.is_absolute():
-                        save_path = triangulated_root / save_path.name
-                    save_path.parent.mkdir(parents=True, exist_ok=True)
-                    with open(save_path, 'w') as f_js:
-                        _json.dump(class_max_distances, f_js, indent=2)
-                    print(f"[DISTANCE] Saved max distances -> {save_path}")
-        except Exception as e:
-            print(f"[DISTANCE] Failed computing class max distances: {e}")
+        # Per-class max distance toward cameras
+        first_cam = next(iter(cameras.values()))
+        plane_T_world = pose_to_transformation_matrix(first_cam.plane_pose)
+        plane_point = plane_T_world[:3, 3]
+        plane_normal = plane_T_world[:3, 2]
+        cam_positions = np.array([pose_to_transformation_matrix(cam.pose)[:3, 3] for cam in cameras.values()])
+        avg_dir = np.mean(cam_positions - plane_point, axis=0)
+        if np.dot(avg_dir, plane_normal) < 0:
+            plane_normal = -plane_normal
+        if all_classes is not None:
+            class_max_distances = {}
+            for cls in np.unique(all_classes):
+                pts_cls = all_points[all_classes == cls]
+                if pts_cls.shape[0] == 0:
+                    continue
+                vecs = pts_cls - plane_point
+                dists_signed = np.dot(vecs, plane_normal)
+                class_max_distances[int(cls)] = {
+                    'count': int(pts_cls.shape[0]),
+                    'max_distance_toward_cameras': float(np.max(dists_signed))
+                }
+            print('[DISTANCE] Per-class max perpendicular distance toward cameras (meters):')
+            for cls, stats in sorted(class_max_distances.items()):
+                print(f"  Class {cls}: count={stats['count']} max={stats['max_distance_toward_cameras']:.4f}")
+            if args.save_class_heights:
+                import json as _json
+                save_path = _Path(args.save_class_heights)
+                if not save_path.is_absolute():
+                    save_path = triangulated_root / save_path.name
+                save_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(save_path, 'w') as f_js:
+                    _json.dump(class_max_distances, f_js, indent=2)
+                print(f"[DISTANCE] Saved max distances -> {save_path}")
     else:
         print("[PLY] No points to save.")
 
 
-    # Create visualization (include sparse points)
+    # Create visualization
     print("Creating visualization with sparse points...")
     points_array = all_points if isinstance(all_points, np.ndarray) else None
     fig = create_visualization(

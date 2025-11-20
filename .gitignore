@@ -1,6 +1,7 @@
 # Ignore log and model artifacts
 logs/
 models/
+project/git
 
 # Common Python cache
 __pycache__/
