@@ -1,0 +1,22 @@
+{
+"2": {
+    "roi_offset_x": 0,
+    "roi_offset_y": 224
+},
+"4": {
+    "roi_offset_x": 2768,
+    "roi_offset_y": 1976
+},
+"5": {
+    "roi_offset_x": 3040,
+    "roi_offset_y": 512
+},
+"7": {
+    "roi_offset_x": 2088,
+    "roi_offset_y": 752
+},
+"10": {
+    "roi_offset_x": 312,
+    "roi_offset_y": 1736
+}
+}
