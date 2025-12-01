@@ -1,0 +1,55 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Python Debugger: Current File",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${file}",
+            "console": "integratedTerminal"
+        },
+                {
+            "name": "Cameras 2,4,5,7,10",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/visualize_cameras.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--cameras", "2,4,5,7,10",
+                "--export", "outputs/output.png"
+            ]
+        },
+        {
+            "name": "demo",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/visualize_cameras_demo.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--cameras", "2,4,5,7,10",
+                "--remove-classes", "0",
+                "--show-class-bboxes",
+                "--save-class-heights", "class_max_dists.json",
+                "--image-id", "56ddccf1-1808-4be7-8da3-dc82a909a5bb",
+                "--generate-segs"
+            ]
+        },
+        {
+            "name": "lightgluestick",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/visualize_cameras_lightgluestick.py",
+            "console": "integratedTerminal",
+            "args": [
+                "--cameras", "2,4,5,7,10",
+                "--remove-classes", "0",
+                "--show-class-bboxes",
+                "--export", "output.html",
+                "--image-id", "afb24214-d6a0-4f64-9304-c0b0c542b158",
+            ]
+        }
+    ]
+}

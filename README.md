@@ -1,37 +1,50 @@
 # 3D Reconstruction Pipeline
 
-A camera-based 3D reconstruction system for the STAIN 2 multi-camera setup that combines semantic segmentation, SIFT feature matching, and stereo triangulation.
+A camera-based 3D reconstruction system for the STAIN 2 multi-camera setup that combines semantic segmentation, feature matching, and stereo triangulation.
 
 ## Purpose
 
 Reconstructs 3D point clouds from multiple calibrated camera views with semantic class labeling. The pipeline processes cropped images through segmentation, matches features across camera pairs, triangulates 3D points, and generates interactive visualizations with per-class analysis.
 
-## Key Methods
+## Pipeline Steps
 
-### Computer Vision
-- **SIFT Feature Detection**: Extracts and matches keypoints between camera pairs with configurable contrast/edge thresholds
-- **FLANN Matching**: Efficient feature matching with Lowe's ratio test for robust correspondences
-- **Stereo Triangulation**: Reconstructs 3D points from matched 2D features using calibrated camera parameters
-- **Statistical Outlier Removal**: Per-class noise filtering using Open3D's neighborhood-based approach
+1. **Load camera parameters** - Read HALCON calibration (intrinsics, distortion, 6DOF poses)
+2. **Load and crop images** - Apply ROI boundaries from `roi_all.json`
+3. **Semantic segmentation** - DeepLabV3 inference (3 classes: black/gray85/gray170)
+4. **Feature extraction and matching** - Extract and match features between camera pairs:
+   - **SIFT + FLANN** (`visualize_cameras_demo.py`): Handcrafted features with Lowe's ratio test
+   - **LightGlueStick** (`visualize_cameras_lightgluestick.py`): Neural keypoints (SuperPoint) + line segments (LSD) with adaptive matching
+5. **Stereo triangulation** - Reconstruct 3D points from matched features
+6. **Semantic class assignment** - Map 2D segmentation labels to 3D points
+7. **Point cloud filtering** - Remove outliers and unwanted classes
+8. **3D visualization** - Interactive Plotly with cameras, frustums, and colored point cloud
 
-### Semantic Processing
-- **DeepLabV3 Segmentation**: Inference on cropped images with automatic resizing to match RGB dimensions
-- **Semantic Coloring**: Assigns class labels (0=black, 1=gray85, 2=gray170) to reconstructed 3D points
-- **Class Filtering**: Removes specified semantic classes from reconstruction
+## Feature Matching Methods
 
-### Geometric Operations
-- **ROI-Based Reconstruction**: Reconstructs full-size (5496×3672) images from cropped regions using offset metadata
-- **HALCON Pose Conversion**: Transforms camera poses (6DOF: translation + Rx→Ry→Rz rotation) to 4×4 matrices
-- **Reprojection Error Filtering**: Validates 3D points by checking back-projection consistency
+### SIFT + FLANN (`visualize_cameras_demo.py`)
+- SIFT keypoint detection (configurable contrast/edge thresholds)
+- FLANN matcher with Lowe's ratio test (default 0.85)
+- Reprojection error filtering (default 2.0 pixels)
+- Statistical outlier removal per semantic class
 
-### Visualization
-- **3D Interactive Plotly**: Camera positions, frustums, reference plane, colored point cloud
-- **Oriented Bounding Boxes**: Per-class 3D boxes aligned with reference plane normal
-- **Distance Analysis**: Computes max perpendicular distance per class to reference plane
+### LightGlueStick (`visualize_cameras_lightgluestick.py`)
+- SuperPoint keypoint detector (max 2048 keypoints, learned descriptors)
+- LSD line segment detector (max 250 lines, min_length=15px)
+- LightGlue adaptive matcher (0.95 confidence threshold for points and lines)
+- ROI margin shrinkage (default 50px per side)
+- Coordinate transformation from ROI to full-image space (5496×3672)
+- Saves features per camera: keypoints, line segments
+- Saves matches per pair: point match indices/coordinates, line match indices/coordinates
+- Visualizes matches: color-coded point matches, HSV-colored line matches, ROI boundaries
+- Triangulation: currently uses only point matches (line matches saved but not triangulated)
+- Reprojection error filtering (default 2.0 pixels, recommended 5.0+ for better results)
+- Statistical outlier removal per semantic class
 
 ## Usage
 
-### Basic Run
+### SIFT + FLANN Method
+
+#### Basic Run
 ```bash
 python visualize_cameras_demo.py \
   --cameras 2,4,5,7,10 \
@@ -39,7 +52,7 @@ python visualize_cameras_demo.py \
   --export output.html
 ```
 
-### Full Pipeline with Options
+#### Full Pipeline with Options
 ```bash
 python visualize_cameras_demo.py \
   --cameras 2,4,5,7,10 \
@@ -50,7 +63,7 @@ python visualize_cameras_demo.py \
   --image-id afb24214-d6a0-4f64-9304-c0b0c542b158
 ```
 
-### Key Arguments
+#### Key Arguments
 - `--image-id`: Required. Run identifier for input/output folder structure
 - `--cameras`: Camera IDs to process (default: all 15 cameras)
 - `--remove-classes`: Comma-separated class indices to exclude (default: 0)
@@ -63,8 +76,45 @@ python visualize_cameras_demo.py \
 - `--outlier-nb-neighbors`: Neighbors for outlier removal (default: 10)
 - `--outlier-std-ratio`: Std deviation threshold for outlier removal (default: 0.5)
 
+### LightGlueStick Method
+
+#### Basic Run
+```bash
+python visualize_cameras_lightgluestick.py \
+  --cameras 2,4,5,7,10 \
+  --image-id <run-identifier> \
+  --export output.html
+```
+
+#### Full Pipeline with Options
+```bash
+python visualize_cameras_lightgluestick.py \
+  --cameras 2,4,5,7,10 \
+  --remove-classes 0 \
+  --show-class-bboxes \
+  --save-class-heights class_max_dists.json \
+  --export output.html \
+  --image-id afb24214-d6a0-4f64-9304-c0b0c542b158 \
+  --lightglue-roi-margin 50 \
+  --reproj-threshold 5.0
+```
+
+#### Key Arguments
+- `--image-id`: Required. Run identifier for input/output folder structure
+- `--cameras`: Camera IDs to process (default: all 15 cameras)
+- `--remove-classes`: Comma-separated class indices to exclude (default: 0)
+- `--show-class-bboxes`: Display oriented bounding boxes per semantic class
+- `--save-class-heights`: Export per-class height statistics to JSON
+- `--export`: Save visualization (`.html` for interactive, `.png` for static)
+- `--lightglue-roi-margin`: Margin to shrink ROI by (default: 50 pixels per side)
+- `--reproj-threshold`: Max reprojection error in pixels (default: 2.0, recommended: 5.0+ for LightGlue)
+- `--outlier-nb-neighbors`: Neighbors for outlier removal (default: 10)
+- `--outlier-std-ratio`: Std deviation threshold for outlier removal (default: 0.5)
+- `--no-outlier-filter`: Disable statistical outlier removal
+
 ## Directory Structure
 
+### SIFT + FLANN
 ```
 project/runs/<image-id>/
 ├── images_cropped/          # Input: cropped RGB images
@@ -78,8 +128,26 @@ project/runs/<image-id>/
 └── visualizations/          # Generated: HTML/PNG outputs
 ```
 
+### LightGlueStick
+```
+project/runs/<image-id>/
+├── images_cropped/          # Input: cropped RGB images
+├── segs_cropped/            # Generated: raw segmentation outputs (512×512)
+├── segs_cropped_reshaped/   # Generated: segmentation resized to RGB size
+├── images/                  # Generated: reconstructed full-size RGB
+├── segs/                    # Generated: reconstructed full-size segmentation
+├── roi_all.json             # Required: ROI offsets for reconstruction
+├── lightglue_features/      # Generated: LightGlueStick features and matches
+│   ├── features/            # Per-camera keypoints and line segments
+│   ├── matches/             # Per-pair point/line match indices and coordinates
+│   └── overlay_matches/     # Visualization of matches with ROI boundaries
+├── triangulated_points/     # Generated: 3D points (.npz, .ply)
+└── visualizations/          # Generated: HTML/PNG outputs
+```
+
 ## Requirements
 
+### SIFT + FLANN
 - Python 3.8+
 - OpenCV (cv2) with SIFT support
 - NumPy
@@ -87,9 +155,18 @@ project/runs/<image-id>/
 - Open3D
 - PyTorch (for segmentation inference)
 
+### LightGlueStick
+- Python 3.8+
+- OpenCV (cv2)
+- NumPy
+- Plotly
+- Open3D
+- PyTorch (for segmentation inference and LightGlue/SuperPoint)
+- LightGlueStick v1.0 (joint point and line matching)
+
 ## Output
 
-- **PLY Point Cloud**: `sparse_points_clean.ply` (with semantic colors)
-- **Interactive Visualization**: HTML with camera poses, frustums, and 3D points
-- **Height Statistics**: JSON with per-class max distances to reference plane
-- **Debug Overlays**: SIFT keypoints and match visualizations
+- PLY point cloud: `sparse_points_clean.ply` (semantic colors)
+- Interactive visualization: HTML with cameras, frustums, 3D points
+- Height statistics: JSON with per-class max distances to reference plane
+- Feature visualizations: Match overlays with ROI boundaries (LightGlueStick) or keypoint debug images (SIFT)

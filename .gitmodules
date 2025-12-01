@@ -1,0 +1,3 @@
+[submodule "LightGlueStick"]
+	path = LightGlueStick
+	url = https://github.com/aubingazhib/LightGlueStick.git
